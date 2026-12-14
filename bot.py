@@ -1,4 +1,4 @@
-import os, re, glob, shutil, asyncio, tempfile, threading, logging
+import os, re, glob, asyncio, tempfile, threading, logging
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import requests
 import yt_dlp
@@ -9,14 +9,35 @@ logging.basicConfig(level=logging.INFO)
 TOKEN = os.environ["BOT_TOKEN"]
 SECRET_COOKIES = "/etc/secrets/cookies.txt"
 COOKIES = "/tmp/cookies.txt"
-if os.path.exists(SECRET_COOKIES):
-    shutil.copy(SECRET_COOKIES, COOKIES)  # فایل secret فقط‌خواندنی است
+
+
+def build_cookies():
+    """فایل کوکی را اصلاح می‌کند: حذف #HttpOnly_ و تبدیل فاصله‌ها به Tab."""
+    if not os.path.exists(SECRET_COOKIES):
+        print("COOKIES: secret file not found")
+        return
+    out = ["# Netscape HTTP Cookie File"]
+    with open(SECRET_COOKIES, encoding="utf-8", errors="ignore") as f:
+        for line in f:
+            line = line.strip().replace("\r", "")
+            if line.startswith("#HttpOnly_"):
+                line = line[len("#HttpOnly_"):]
+            if not line or line.startswith("#"):
+                continue
+            parts = re.split(r"\s+", line, maxsplit=6)
+            if len(parts) == 7:
+                out.append("\t".join(parts))
+    with open(COOKIES, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(out) + "\n")
+    print("COOKIES: valid lines =", len(out) - 1)
+
+
+build_cookies()
 
 SPOTIFY_RE = re.compile(r"https?://open\.spotify\.com/(?:intl-[a-z]+/)?track/[A-Za-z0-9]+")
 
 
 def spotify_info(url: str) -> str:
-    """نام آهنگ و خواننده را از صفحه اسپاتیفای می‌گیرد."""
     url = url.split("?")[0]
     r = requests.get(url, headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "en"}, timeout=15)
     html = r.text
@@ -24,9 +45,8 @@ def spotify_info(url: str) -> str:
     desc = re.search(r'<meta property="og:description" content="([^"]+)"', html)
     if not title:
         raise ValueError("اطلاعات آهنگ پیدا نشد")
-    name = title.group(1)
     artist = desc.group(1).split(" · ")[0] if desc else ""
-    return f"{artist} - {name}".strip(" -")
+    return f"{artist} - {title.group(1)}".strip(" -")
 
 
 def download(query: str, outdir: str) -> str:
@@ -35,13 +55,12 @@ def download(query: str, outdir: str) -> str:
         "outtmpl": os.path.join(outdir, "%(title).80s.%(ext)s"),
         "noplaylist": True,
         "quiet": True,
-        "default_search": "ytsearch1",
+        "retries": 5,
         "postprocessors": [{
             "key": "FFmpegExtractAudio",
             "preferredcodec": "mp3",
             "preferredquality": "192",
         }],
-        "retries": 5,
     }
     if os.path.exists(COOKIES):
         opts["cookiefile"] = COOKIES
